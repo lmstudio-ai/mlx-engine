@@ -13,6 +13,10 @@ _MLX_LM_INKLING2_PREFIX = "model.language_model."
 UNSUPPORTED_INKLING2_MESSAGE = (
     "Unsupported Inkling 2 Mini format, try lmstudio-community/Inkling-2-Mini-MLX-4bit."
 )
+_MLX_LM_QWEN4_PREFIX = "model.vision_tower."
+UNSUPPORTED_QWEN4_MESSAGE = (
+    "Unsupported Qwen4 format, try lmstudio-community/Qwen4-35B-A3B-MLX-4bit."
+)
 
 
 def _weight_names(model_path: Path) -> list[str]:
@@ -27,9 +31,15 @@ def _weight_names(model_path: Path) -> list[str]:
 
 
 def raise_if_unsupported_checkpoint(model_path: Path, config_json: dict) -> None:
-    if config_json.get("model_type") != "inkling2_loop":
+    model_type = config_json.get("model_type", "")
+    if model_type != "inkling2_loop" and not model_type.startswith("qwen4"):
         return
-    if any(
-        name.startswith(_MLX_LM_INKLING2_PREFIX) for name in _weight_names(model_path)
+    weight_names = _weight_names(model_path)
+    if model_type == "inkling2_loop" and any(
+        name.startswith(_MLX_LM_INKLING2_PREFIX) for name in weight_names
     ):
         raise ValueError(UNSUPPORTED_INKLING2_MESSAGE)
+    if model_type.startswith("qwen4") and any(
+        name.startswith(_MLX_LM_QWEN4_PREFIX) for name in weight_names
+    ):
+        raise ValueError(UNSUPPORTED_QWEN4_MESSAGE)

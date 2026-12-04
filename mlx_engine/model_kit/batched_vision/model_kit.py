@@ -58,6 +58,7 @@ from mlx_engine.utils.prompt_progress_events import (
 )
 from mlx_engine.utils.prompt_progress_reporter import PromptProgressReporter
 from mlx_engine.utils.fix_mistral_pre_tokenizer import fix_mistral_pre_tokenizer
+from mlx_engine.utils.fix_qwen4_pre_tokenizer import fix_qwen4_pre_tokenizer
 from mlx_engine.utils.mlx_threading import (
     install_mlx_compile_cache_cleanup_for_thread,
 )
@@ -193,6 +194,11 @@ class BatchedVisionModelKit:
         )
         if image_processor is not None:
             self.processor.image_processor = image_processor
+        # Image prompts are re-tokenized by the processor's own tokenizer.
+        fix_qwen4_pre_tokenizer(
+            tokenizer=getattr(self.processor, "tokenizer", None),
+            model_type=self.model_type,
+        )
         self._ensure_channel_first_if_fast_processor()
 
     def _get_eos_token_ids(self) -> list[int] | None:
@@ -214,6 +220,7 @@ class BatchedVisionModelKit:
             model_path=self._model_path,
             model_type=self.model_type,
         )
+        fix_qwen4_pre_tokenizer(tokenizer=self.tokenizer, model_type=self.model_type)
         self.detokenizer = self.tokenizer.detokenizer
 
     def _new_detokenizer(self):

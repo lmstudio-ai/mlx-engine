@@ -7,6 +7,7 @@ from typing import Iterable
 import mlx_lm
 import logging
 from mlx_engine.utils.fix_mistral_pre_tokenizer import fix_mistral_pre_tokenizer
+from mlx_engine.utils.fix_qwen4_pre_tokenizer import fix_qwen4_pre_tokenizer
 from mlx_lm.tokenizer_utils import TokenizerWrapper, StreamingDetokenizer
 from mlx_lm.generate import BatchGenerator
 from mlx_lm.models.cache import can_trim_prompt_cache, trim_prompt_cache
@@ -118,6 +119,7 @@ class BatchedModelKit:
         fix_mistral_pre_tokenizer(
             tokenizer=self.tokenizer, model_path=model_path, model_type=self.model_type
         )
+        fix_qwen4_pre_tokenizer(tokenizer=self.tokenizer, model_type=self.model_type)
         self._detokenizer = self.tokenizer.detokenizer
         self._max_kv_size = max_kv_size
         self._prefill_step_size = prefill_step_size
