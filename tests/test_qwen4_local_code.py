@@ -20,9 +20,7 @@ QWEN4_ASSET_HASHES = {
 def test_qwen4_bundled_asset_hashes():
     import hashlib
 
-    asset_dir = (
-        Path(mlx_engine.__file__).parent / "external" / "models" / "qwen4"
-    )
+    asset_dir = Path(mlx_engine.__file__).parent / "external" / "models" / "qwen4"
     actual = {
         name: hashlib.sha256((asset_dir / name).read_bytes()).hexdigest()
         for name in QWEN4_ASSET_HASHES
