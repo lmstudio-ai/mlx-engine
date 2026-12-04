@@ -183,6 +183,10 @@ class BatchedVisionModelKit:
 
         self._init_tokenizer_only()
         image_processor = None
+        # load_image_processor imports mlx-vlm's Qwen4 module, which patches
+        # AutoProcessor to its own Qwen4Processor and would replace the bundled
+        # Qwen4VLProcessor registered in register_models. mlx-vlm has no Qwen4
+        # ImageProcessor, so skipping the call loses nothing.
         if self.model_type not in QWEN4_MODEL_TYPES:
             image_processor = mlx_vlm.utils.load_image_processor(
                 self._model_path,
