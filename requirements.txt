@@ -29,7 +29,7 @@ llguidance==1.9.1
 markdown-it-py==4.3.0
 mdurl==0.1.2
 mlx==0.32.5
-mlx-lm @ git+https://github.com/ml-explore/mlx-lm.git@3c5fda5c25b7a0822fbd5db7d4b9223a6f9a18ca
+mlx-lm @ git+https://github.com/ml-explore/mlx-lm.git@87b7b583a697537aa68f47130b40884700b5f55f
 mlx-metal==0.32.5
 mlx-vlm @ git+https://github.com/Neywa-Labs/mlx-vlm.git@d3effe6db7dbb16747529738b985709da36b864f
 nest-asyncio==1.6.0
