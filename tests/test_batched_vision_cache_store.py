@@ -15,6 +15,7 @@ from mlx_engine.model_kit.batched_vision.prompt_cache.types import (
     make_record_key,
 )
 from mlx_vlm.models.cache import ArraysCache, KVCache, RotatingKVCache
+from mlx_vlm.models.qwen4_exp.language import QSAKVCache
 
 
 @pytest.fixture
@@ -213,6 +214,30 @@ def test_cache_store_backfills_aligned_kv_chunk_from_non_aligned_snapshot(
     assert rotating_keys.shape[2] == 256
     assert kv_keys[0, 0, -1, 0].item() == 255
     assert rotating_keys[0, 0, -1, 0].item() == 255
+
+
+def test_cache_store_restores_qwen4_qsa_cache(cache_store):
+    prompt_input_ids = list(range(300))
+    chunks = build_prefix_cache_chunks(prompt_input_ids, [])
+    qsa_cache = QSAKVCache()
+    keys = mx.arange(256, dtype=mx.float32).reshape(1, 1, 256, 1)
+    qsa_cache.update_and_fetch(keys, keys + 1000)
+    qsa_cache.update_indexer(keys[:, 0], mx.arange(256)[None])
+    qsa_cache.index_block_keys = keys[:, :, :64]
+    qsa_cache.index_block_ratio = 4
+
+    _save_chunk(cache_store, chunks[0], chunks, [qsa_cache])
+
+    restore_plan = cache_store.plan_longest_prefix_restore(prompt_input_ids, [])
+    assert restore_plan is not None
+    loaded = cache_store.load_restore_plan(restore_plan)
+    restored = loaded.prompt_cache[0]
+
+    assert loaded.cached_prefix_len == 256
+    assert type(restored) is QSAKVCache
+    for restored_array, saved_array in zip(restored.state[:4], qsa_cache.state[:4]):
+        assert mx.array_equal(restored_array, saved_array).item()
+    assert restored.index_block_keys is None
 
 
 def test_cache_store_eviction_preserves_shorter_prefix_restore(cache_store):

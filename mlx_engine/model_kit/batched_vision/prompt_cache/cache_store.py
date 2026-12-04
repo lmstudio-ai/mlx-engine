@@ -17,6 +17,7 @@ from mlx_engine.model_kit.batched_vision.prompt_cache.records import (
     assemble_prompt_cache_chunks,
     make_prompt_cache_layout,
     prepare_prompt_cache_records_for_chunk,
+    record_cache_state,
 )
 from mlx_engine.model_kit.batched_vision.prompt_cache.restore_planner import (
     PromptCacheRestorePlanner,
@@ -424,7 +425,7 @@ class VlmPromptCacheStore:
         record_cache: list[Any],
     ) -> PreparedPromptRecord:
         record_key = make_record_key(chunk_key, record_kind)
-        cache_data = [cache.state for cache in record_cache]
+        cache_data = [record_cache_state(cache) for cache in record_cache]
         cache_meta_states = [cache.meta_state for cache in record_cache]
         cache_arrays = dict(tree_flatten(cache_data))
         cache_class_names = [type(cache).__name__ for cache in record_cache]

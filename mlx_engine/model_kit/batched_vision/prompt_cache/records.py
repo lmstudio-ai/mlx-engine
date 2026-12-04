@@ -84,6 +84,14 @@ def record_kind_for_prompt_cache(cache: Any) -> RecordKind:
     return RECORD_KIND_STATE_CHECKPOINT
 
 
+def record_cache_state(cache: Any) -> Any:
+    """Return the cache state stored in a record."""
+    if type(cache).__name__ == "QSAKVCache":
+        # Drop the block-summary memo; QSA rebuilds it on the next forward.
+        return cache.state[:4]
+    return cache.state
+
+
 def _slice_kv_cache(cache: Any, chunk_start: int, chunk_end: int) -> KVCache:
     keys, values = cache.state
     if keys.shape[2] != values.shape[2] or chunk_end > keys.shape[2]:
