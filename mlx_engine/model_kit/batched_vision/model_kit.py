@@ -76,6 +76,7 @@ from mlx_engine.model_kit.patches.gemma4 import (
 
 logger = logging.getLogger(__name__)
 DEFAULT_MAX_SEQ_NUMS = 4
+QWEN4_MODEL_TYPES = {"qwen4", "qwen4_moe"}
 
 
 def _requires_global_no_chunked_prefill(
@@ -181,10 +182,12 @@ class BatchedVisionModelKit:
         self._vision_feature_memoizer = VisionFeatureMemoizer()
 
         self._init_tokenizer_only()
-        image_processor = mlx_vlm.utils.load_image_processor(
-            self._model_path,
-            trust_remote_code=self._trust_remote_code,
-        )
+        image_processor = None
+        if self.model_type not in QWEN4_MODEL_TYPES:
+            image_processor = mlx_vlm.utils.load_image_processor(
+                self._model_path,
+                trust_remote_code=self._trust_remote_code,
+            )
         self.processor = mlx_vlm.utils.load_processor(
             self._model_path,
             True,
