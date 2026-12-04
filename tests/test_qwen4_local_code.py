@@ -1,3 +1,4 @@
+import base64
 import os
 from pathlib import Path
 import shutil
@@ -14,8 +15,15 @@ QWEN4_ASSET_HASHES = {
     "processing_qwen4.py": "8dc71255f89c3011b1b5ff58fc273b924c758a7cc08b80655a319d41b582bef8",
     "tokenization_qwen4.py": "7a1bb22b3161953ec9e706cd112818aeb0243e4cbfc91c3b96ea90d713b8bbc5",
 }
-# Upstream checkpoint vocabulary, kept only as test data.
-QWEN4_VOCAB_HASH = "0962a705e31bbe4a227efd28017240ad97378a5aeb16ea0fa0b818048dda7315"
+
+
+def write_fake_qwen4_vocab(path):
+    # Real checkpoints ship tiktoken.model; the tokenizer only needs the right size.
+    tokens = [bytes([b]) for b in range(256)]
+    tokens += [f"tok{i}".encode() for i in range(248_044 - 256)]
+    path.write_text(
+        "".join(f"{base64.b64encode(t).decode()} {i}\n" for i, t in enumerate(tokens))
+    )
 
 
 def test_qwen4_bundled_asset_hashes():
@@ -31,19 +39,13 @@ def test_qwen4_bundled_asset_hashes():
     assert not (asset_dir / "tiktoken.model").exists()
 
 
-def test_qwen4_fixture_vocabulary_hash():
-    import hashlib
-
-    vocab = Path(__file__).parent / "data" / "qwen4_remote_code" / "tiktoken.model"
-    assert hashlib.sha256(vocab.read_bytes()).hexdigest() == QWEN4_VOCAB_HASH
-
-
 def test_qwen4_initialization_is_local_and_read_only(tmp_path):
     metadata_dir = Path(__file__).parent / "data" / "qwen4_remote_code"
     checkpoint = tmp_path / "checkpoint"
     checkpoint.mkdir()
     for source in metadata_dir.iterdir():
         shutil.copyfile(source, checkpoint / source.name)
+    write_fake_qwen4_vocab(checkpoint / "tiktoken.model")
 
     cache_root = tmp_path / "empty-caches"
     home = tmp_path / "empty-home"

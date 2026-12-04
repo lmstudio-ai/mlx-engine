@@ -13,7 +13,7 @@ The upstream files are from `Qwen/Qwen4-35B-A3B` revision `849378c8db0d4537b7c67
 | `encoding_qwen4.py` | `65b904c1196040fce39387469b9c94a80d005a031eef441fdcdc282f2ee50ad7` |
 | `LICENSE` | `bbedc3fda3305820b977265f01b8619d87570a6739de3a5582c3464840f1e57a` |
 
-The vocabulary file `tiktoken.model` is not included: every Qwen4 checkpoint ships its own, and the tokenizer reads it from the checkpoint. A copy (SHA-256 `0962a705e31bbe4a227efd28017240ad97378a5aeb16ea0fa0b818048dda7315`) is kept as test data in `tests/data/qwen4_remote_code`.
+The vocabulary file `tiktoken.model` is not included: every Qwen4 checkpoint ships its own, and the tokenizer reads it from the checkpoint. Tests generate a placeholder vocabulary of the same size.
 
 The upstream `qwen4_detector.py` is not included. It is an SGLang tool-call parser and is not imported by the tokenizer or processor.
 
