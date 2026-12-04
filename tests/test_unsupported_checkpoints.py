@@ -7,12 +7,16 @@ import pytest
 import mlx_engine.generate as generate_module
 from mlx_engine.utils.unsupported_checkpoints import (
     UNSUPPORTED_INKLING2_MESSAGE,
+    UNSUPPORTED_QWEN4_MESSAGE,
     raise_if_unsupported_checkpoint,
 )
 
 MLX_LM_INKLING2_NAME = "model.language_model.layers.0.mlp.experts.gate_up_proj.weight"
 MLX_VLM_INKLING2_NAME = "language_model.model.layers.0.mlp.switch_mlp.gate_proj.weight"
 ORIGINAL_INKLING2_NAME = "model.llm.layers.0.mlp.experts.w13_weight"
+MLX_LM_QWEN4_NAME = "model.vision_tower.patch_embed.proj.weight"
+MLX_VLM_QWEN4_NAME = "vision_tower.patch_embed.proj.weight"
+ORIGINAL_QWEN4_NAME = "model.visual.patch_embed.proj.weight"
 
 
 def _write_checkpoint(tmp_path: Path, model_type: str, weight_name: str) -> Path:
@@ -51,11 +55,20 @@ def test_rejects_single_file_mlx_lm_inkling2_checkpoint(tmp_path):
         raise_if_unsupported_checkpoint(model_path, {"model_type": "inkling2_loop"})
 
 
+def test_rejects_mlx_lm_qwen4_checkpoint(tmp_path):
+    model_path = _write_checkpoint(tmp_path, "qwen4_moe", MLX_LM_QWEN4_NAME)
+
+    with pytest.raises(ValueError, match=UNSUPPORTED_QWEN4_MESSAGE):
+        raise_if_unsupported_checkpoint(model_path, {"model_type": "qwen4_moe"})
+
+
 @pytest.mark.parametrize(
     "model_type, weight_name",
     [
         ("inkling2_loop", MLX_VLM_INKLING2_NAME),
         ("inkling2_loop", ORIGINAL_INKLING2_NAME),
+        ("qwen4_moe", MLX_VLM_QWEN4_NAME),
+        ("qwen4_moe", ORIGINAL_QWEN4_NAME),
         ("qwen3_vl", MLX_LM_INKLING2_NAME),
     ],
 )
