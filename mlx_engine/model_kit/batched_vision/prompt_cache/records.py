@@ -10,6 +10,7 @@ assembles loaded records back into a runtime prompt cache. The cache store owns
 the actual safetensor write/read/eviction work.
 """
 
+from functools import reduce
 from typing import Any
 
 import mlx.core as mx
@@ -22,6 +23,7 @@ from mlx_engine.model_kit.batched_vision.prompt_cache.types import (
     RecordKind,
 )
 from mlx_vlm.models.cache import RotatingKVCache
+from mlx_vlm.models.qwen4_exp.language import _append_indexer_positions
 
 # Token axis of each array stored by a KV-delta record.
 _KV_DELTA_TOKEN_AXES = {
@@ -152,12 +154,19 @@ def _slice_rotating_kv_cache(
     return chunk_cache
 
 
+def _concat_token_axis(arrays: tuple[mx.array, ...], axis: int) -> mx.array:
+    if len({array.ndim for array in arrays}) > 1:
+        # Text-only QSA positions are 2-D; promote them like QSAKVCache.
+        return reduce(_append_indexer_positions, arrays)
+    return mx.concatenate(arrays, axis=axis)
+
+
 def _concat_kv_delta_caches(caches: list[Any]) -> Any:
     token_axes = _KV_DELTA_TOKEN_AXES[type(caches[0]).__name__]
     states = [record_cache_state(cache) for cache in caches]
     cache = type(caches[0])()
     cache.state = tuple(
-        mx.contiguous(mx.concatenate(arrays, axis=axis))
+        mx.contiguous(_concat_token_axis(arrays, axis))
         for arrays, axis in zip(zip(*states), token_axes)
     )
     return cache

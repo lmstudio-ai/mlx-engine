@@ -39,10 +39,12 @@ def _arrays_cache(prefix_len: int):
     return cache
 
 
-def _qsa_cache(prefix_len: int):
+def _qsa_cache(prefix_len: int, mrope: bool = True):
     cache = QSAKVCache()
     keys = mx.arange(prefix_len, dtype=mx.float32).reshape(1, 1, prefix_len, 1)
-    positions = mx.broadcast_to(mx.arange(prefix_len), (3, 1, prefix_len))
+    positions = mx.arange(prefix_len)[None]
+    if mrope:
+        positions = mx.broadcast_to(positions, (3, 1, prefix_len))
     cache.state = (keys, keys + 1000, keys[:, 0] + 2000, positions)
     cache.index_block_keys = keys[:, :, : prefix_len // 4]
     cache.index_block_ratio = 4
@@ -231,8 +233,8 @@ def test_cache_store_restores_qwen4_qsa_delta_records(cache_store):
     prompt_input_ids = list(range(600))
     chunks = build_prefix_cache_chunks(prompt_input_ids, [])
 
-    for chunk in chunks[:2]:
-        _save_chunk(cache_store, chunk, chunks, [_qsa_cache(chunk.end)])
+    _save_chunk(cache_store, chunks[0], chunks, [_qsa_cache(256, mrope=False)])
+    _save_chunk(cache_store, chunks[1], chunks, [_qsa_cache(512)])
 
     restore_plan = cache_store.plan_longest_prefix_restore(prompt_input_ids, [])
     assert restore_plan is not None
