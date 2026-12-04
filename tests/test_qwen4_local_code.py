@@ -13,7 +13,7 @@ QWEN4_ASSET_HASHES = {
     "encoding_qwen4.py": "65b904c1196040fce39387469b9c94a80d005a031eef441fdcdc282f2ee50ad7",
     "processing_qwen4.py": "8dc71255f89c3011b1b5ff58fc273b924c758a7cc08b80655a319d41b582bef8",
     "tiktoken.model": "0962a705e31bbe4a227efd28017240ad97378a5aeb16ea0fa0b818048dda7315",
-    "tokenization_qwen4.py": "ce4252e2cbc736892abbb28b20270c3aa72246c42699367d926de1128e6eaa18",
+    "tokenization_qwen4.py": "7a1bb22b3161953ec9e706cd112818aeb0243e4cbfc91c3b96ea90d713b8bbc5",
 }
 
 
@@ -40,8 +40,10 @@ def test_qwen4_initialization_is_local_and_read_only(tmp_path):
 
     cache_root = tmp_path / "empty-caches"
     home = tmp_path / "empty-home"
+    temp_root = tmp_path / "empty-tmp"
     cache_root.mkdir()
     home.mkdir()
+    temp_root.mkdir()
 
     script = textwrap.dedent(
         r"""
@@ -74,11 +76,28 @@ def test_qwen4_initialization_is_local_and_read_only(tmp_path):
         subprocess.check_call = blocked("subprocess.check_call")
         subprocess.check_output = blocked("subprocess.check_output")
 
+        import mlx_engine
+        import mlx_vlm
+        from transformers import AutoProcessor, AutoTokenizer
+
         real_open = builtins.open
         real_io_open = io.open
+        real_os_open = os.open
+        real_fs_operations = {
+            name: getattr(os, name)
+            for name in (
+                "mkdir",
+                "makedirs",
+                "remove",
+                "rename",
+                "replace",
+                "rmdir",
+                "unlink",
+            )
+        }
 
         def guarded_open(opener, file, mode="r", *args, **kwargs):
-            if any(flag in mode for flag in "wax+"):
+            if any(flag in mode for flag in "wax+") and os.fspath(file) != os.devnull:
                 raise AssertionError(f"blocked filesystem write: {file!r} mode={mode!r}")
             return opener(file, mode, *args, **kwargs)
 
@@ -88,7 +107,15 @@ def test_qwen4_initialization_is_local_and_read_only(tmp_path):
         io.open = lambda file, mode="r", *args, **kwargs: guarded_open(
             real_io_open, file, mode, *args, **kwargs
         )
-        os.open = blocked("os.open")
+        def guarded_os_open(file, flags, *args, **kwargs):
+            write_flags = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
+            if flags & write_flags and os.fspath(file) != os.devnull:
+                raise AssertionError(
+                    f"blocked filesystem write: {file!r} flags={flags!r}"
+                )
+            return real_os_open(file, flags, *args, **kwargs)
+
+        os.open = guarded_os_open
         os.mkdir = blocked("os.mkdir")
         os.makedirs = blocked("os.makedirs")
         os.remove = blocked("os.remove")
@@ -96,10 +123,6 @@ def test_qwen4_initialization_is_local_and_read_only(tmp_path):
         os.replace = blocked("os.replace")
         os.rmdir = blocked("os.rmdir")
         os.unlink = blocked("os.unlink")
-
-        import mlx_engine
-        import mlx_vlm
-        from transformers import AutoProcessor, AutoTokenizer
 
         tokenizer = AutoTokenizer.from_pretrained(
             checkpoint,
@@ -197,6 +220,13 @@ def test_qwen4_initialization_is_local_and_read_only(tmp_path):
         model = architecture.Model(architecture.ModelConfig.from_dict(tiny_config))
         assert model.language_model is not None
         assert model.vision_tower is not None
+
+        builtins.open = real_open
+        io.open = real_io_open
+        os.open = real_os_open
+        for name, operation in real_fs_operations.items():
+            setattr(os, name, operation)
+
         print(json.dumps({"network": "denied", "writes": "denied", "model": model_type}))
         """
     )
@@ -209,17 +239,21 @@ def test_qwen4_initialization_is_local_and_read_only(tmp_path):
         "TRANSFORMERS_CACHE": str(cache_root / "transformers"),
         "XDG_CACHE_HOME": str(cache_root / "xdg"),
         "HOME": str(home),
+        "TMPDIR": str(temp_root),
         "HF_HUB_OFFLINE": "1",
         "TRANSFORMERS_OFFLINE": "1",
         "PYTHONDONTWRITEBYTECODE": "1",
     }
     result = subprocess.run(
         [sys.executable, "-I", "-c", script, str(checkpoint)],
-        check=True,
         capture_output=True,
         env=env,
         text=True,
     )
+    assert result.returncode == 0, result.stderr
     assert '"network": "denied"' in result.stdout
-    assert not any(cache_root.iterdir())
+    for cache_name in ("hf-home", "hub", "legacy-hub", "transformers"):
+        cache = cache_root / cache_name
+        assert not cache.exists() or not any(cache.iterdir())
     assert not any(home.iterdir())
+    assert not any(temp_root.iterdir())

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import logging
 import os
 from pathlib import Path
@@ -9,7 +10,6 @@ from shutil import copyfile
 from typing import Any, Literal, cast
 
 import tiktoken
-from tiktoken.load import load_tiktoken_bpe
 from tokenizers import AddedToken
 from transformers.convert_slow_tokenizer import bytes_to_unicode
 from transformers.tokenization_utils import PreTrainedTokenizer
@@ -19,6 +19,23 @@ from .encoding_qwen4 import Qwen4ChatEncoder
 logger = logging.getLogger(__name__)
 
 VOCAB_FILES_NAMES = {"vocab_file": "tiktoken.model"}
+
+
+def _load_local_tiktoken_bpe(vocab_file: str) -> dict[bytes, int]:
+    ranks = {}
+    with open(vocab_file, "rb") as file:
+        for line in file:
+            if not line.strip():
+                continue
+            try:
+                token, rank = line.split()
+                ranks[base64.b64decode(token)] = int(rank)
+            except Exception as error:
+                raise ValueError(
+                    f"Error parsing line {line!r} in {vocab_file}"
+                ) from error
+    return ranks
+
 
 class Qwen4Tokenizer(PreTrainedTokenizer):
     """Qwen3.8 BPE plus Qwen4's Python-rendered message encoding protocol."""
@@ -59,7 +76,7 @@ class Qwen4Tokenizer(PreTrainedTokenizer):
             known_specials[int(token_id)] = content
 
         self.vocab_file = vocab_file
-        mergeable_ranks = load_tiktoken_bpe(vocab_file)
+        mergeable_ranks = _load_local_tiktoken_bpe(vocab_file)
         self.num_base_tokens = len(mergeable_ranks)
         first_special = self.num_base_tokens
         final_vocab_size = first_special + self.num_reserved_special_tokens
@@ -296,7 +313,7 @@ class Qwen4Tokenizer(PreTrainedTokenizer):
                 result = batch["input_ids"][0]
         else:
             result = encoded_inputs[0]
-        
+
         return result
 
     def apply_chat_template(
@@ -319,7 +336,7 @@ class Qwen4Tokenizer(PreTrainedTokenizer):
         if kwargs:
             unknown = ", ".join(sorted(kwargs))
             logger.warning("Ignoring unsupported apply_chat_template arguments: %s", unknown)
-        
+
         is_batched = self._is_batched_conversation(conversation)
         conversations = list(conversation) if is_batched else [conversation]
         encoder = Qwen4ChatEncoder(self)
