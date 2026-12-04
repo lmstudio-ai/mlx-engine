@@ -4,6 +4,7 @@ import pytest
 
 import mlx.core as mx
 from mlx_vlm.models.cache import ArraysCache, KVCache, RotatingKVCache
+from mlx_vlm.models.qwen4_exp.language import QSAKVCache
 
 from mlx_engine.model_kit.batched_vision import context_fit
 from mlx_engine.model_kit.batched_vision.context_fit import (
@@ -165,6 +166,20 @@ def test_probe_uses_rotating_prefill_peak(monkeypatch):
     assert profile.rotating_constant_bytes == rotating_bytes_per_token * (1_024 - 1)
     assert profile.rotating_bytes_per_prefill_token == rotating_bytes_per_token
     assert profile.rotating_peak_bytes == rotating_bytes_per_token * (1_024 + 2_048 - 1)
+
+
+def test_probe_counts_qsa_indexer_bytes(monkeypatch):
+    qsa_cache = _initialized_kv_cache(QSAKVCache(), heads=2, head_dim=4)
+    qsa_cache.update_indexer(
+        mx.ones((1, 1, 8), dtype=mx.float16), mx.zeros((1, 1), dtype=mx.int32)
+    )
+    mx.eval(qsa_cache.state)
+
+    profile = _probe_profile(monkeypatch, [qsa_cache])
+
+    kv_bytes_per_token = qsa_cache.keys.nbytes * 2 // qsa_cache.keys.shape[2]
+    assert profile.allocation_step == 256
+    assert profile.full_kv_bytes_per_token > kv_bytes_per_token
 
 
 def test_probe_counts_actual_qwen_arrays_state_bytes(monkeypatch):

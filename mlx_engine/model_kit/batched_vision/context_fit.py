@@ -24,6 +24,7 @@ larger-memory Macs and is not reduced to force a larger minimum context.
 
 import gc
 import logging
+import math
 from dataclasses import dataclass
 from typing import Any
 
@@ -48,7 +49,7 @@ PREFILL_STEP_CANDIDATES = (2_048, 1_024, 512)
 _FAMILY_GEMMA4 = "gemma4"
 _FAMILY_GPT_OSS = "gpt_oss"
 _FAMILY_QWEN3_5 = "qwen3_5"
-_SUPPORTED_CACHE_TYPES = {"KVCache", "RotatingKVCache", "ArraysCache"}
+_SUPPORTED_CACHE_TYPES = {"KVCache", "RotatingKVCache", "ArraysCache", "QSAKVCache"}
 
 
 def _config_value(config: Any, key: str) -> Any:
@@ -552,6 +553,10 @@ def _probe_cache_fit_profile(
 
         if cache_type == "KVCache":
             full_kv_bytes_per_token += cache.nbytes // cache.keys.shape[2]
+            cache_allocation_steps.add(cache.step)
+        elif cache_type == "QSAKVCache":
+            memory = cache.memory_profile(cache.offset)
+            full_kv_bytes_per_token += math.ceil(memory.bytes_per_token)
             cache_allocation_steps.add(cache.step)
         elif cache_type == "RotatingKVCache":
             if cache.keep != 0:
