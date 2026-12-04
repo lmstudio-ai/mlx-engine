@@ -10,6 +10,7 @@ from mlx_engine.model_kit.batched_vision.prompt_cache.chunks import (
 )
 from mlx_engine.model_kit.batched_vision.prompt_cache.types import (
     PromptImageSpan,
+    RECORD_KIND_KV_DELTA,
     RECORD_KIND_ROTATING_DELTA,
     RECORD_KIND_STATE_CHECKPOINT,
     make_record_key,
@@ -35,6 +36,16 @@ def _kv_cache(prefix_len: int):
 def _arrays_cache(prefix_len: int):
     cache = ArraysCache(size=1)
     cache[0] = mx.array([[prefix_len]], dtype=mx.int32)
+    return cache
+
+
+def _qsa_cache(prefix_len: int):
+    cache = QSAKVCache()
+    keys = mx.arange(prefix_len, dtype=mx.float32).reshape(1, 1, prefix_len, 1)
+    positions = mx.broadcast_to(mx.arange(prefix_len), (3, 1, prefix_len))
+    cache.state = (keys, keys + 1000, keys[:, 0] + 2000, positions)
+    cache.index_block_keys = keys[:, :, : prefix_len // 4]
+    cache.index_block_ratio = 4
     return cache
 
 
@@ -216,28 +227,27 @@ def test_cache_store_backfills_aligned_kv_chunk_from_non_aligned_snapshot(
     assert rotating_keys[0, 0, -1, 0].item() == 255
 
 
-def test_cache_store_restores_qwen4_qsa_cache(cache_store):
-    prompt_input_ids = list(range(300))
+def test_cache_store_restores_qwen4_qsa_delta_records(cache_store):
+    prompt_input_ids = list(range(600))
     chunks = build_prefix_cache_chunks(prompt_input_ids, [])
-    qsa_cache = QSAKVCache()
-    keys = mx.arange(256, dtype=mx.float32).reshape(1, 1, 256, 1)
-    qsa_cache.update_and_fetch(keys, keys + 1000)
-    qsa_cache.update_indexer(keys[:, 0], mx.arange(256)[None])
-    qsa_cache.index_block_keys = keys[:, :, :64]
-    qsa_cache.index_block_ratio = 4
 
-    _save_chunk(cache_store, chunks[0], chunks, [qsa_cache])
+    for chunk in chunks[:2]:
+        _save_chunk(cache_store, chunk, chunks, [_qsa_cache(chunk.end)])
 
     restore_plan = cache_store.plan_longest_prefix_restore(prompt_input_ids, [])
     assert restore_plan is not None
     loaded = cache_store.load_restore_plan(restore_plan)
     restored = loaded.prompt_cache[0]
+    expected = _qsa_cache(512)
 
-    assert loaded.cached_prefix_len == 256
+    assert loaded.cached_prefix_len == 512
     assert type(restored) is QSAKVCache
-    for restored_array, saved_array in zip(restored.state[:4], qsa_cache.state[:4]):
-        assert mx.array_equal(restored_array, saved_array).item()
+    for restored_array, expected_array in zip(restored.state[:4], expected.state[:4]):
+        assert mx.array_equal(restored_array, expected_array).item()
     assert restored.index_block_keys is None
+    assert set(cache_store.snapshot_stats().record_sizes_by_key) == {
+        make_record_key(chunk.key, RECORD_KIND_KV_DELTA) for chunk in chunks[:2]
+    }
 
 
 def test_cache_store_eviction_preserves_shorter_prefix_restore(cache_store):

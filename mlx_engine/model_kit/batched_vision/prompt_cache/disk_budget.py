@@ -17,6 +17,7 @@ from mlx_engine.model_kit.batched_vision.prompt_cache.types import (
     RECORD_KIND_ROTATING_DELTA,
 )
 from mlx_engine.model_kit.batched_vision.prompt_cache.records import (
+    record_cache_state,
     record_kind_for_prompt_cache,
 )
 from mlx.utils import tree_flatten
@@ -119,12 +120,12 @@ def _estimate_layer_cache_bytes(cache: Any, max_kv_size: int) -> int:
 
 
 def _scaled_kv_bytes(cache: Any, target_token_count: int) -> int:
-    keys, values = cache.state
-    observed_token_count = int(keys.shape[2])
+    state = record_cache_state(cache)
+    observed_token_count = int(state[0].shape[2])
     if observed_token_count <= 0:
         return 0
 
-    observed_bytes = _array_nbytes(keys) + _array_nbytes(values)
+    observed_bytes = sum(_array_nbytes(array) for array in state)
     # The final budget should never be smaller than the cache shape we observed.
     target_token_count = max(target_token_count, observed_token_count)
     return (
