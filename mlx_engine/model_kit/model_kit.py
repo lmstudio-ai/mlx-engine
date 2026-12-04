@@ -10,6 +10,7 @@ import mlx.core as mx
 import logging
 from mlx_engine.utils.prompt_processing import process_prompt_text_only
 from mlx_engine.utils.fix_mistral_pre_tokenizer import fix_mistral_pre_tokenizer
+from mlx_engine.utils.fix_qwen4_pre_tokenizer import fix_qwen4_pre_tokenizer
 from mlx_engine.utils.prompt_progress_reporter import PromptProgressReporter
 from mlx_engine.utils.eot_tokens import sanitize_eos_tokens
 from mlx_engine.utils.mlx_threading import (
@@ -53,6 +54,10 @@ class ModelKit:
     def _vocab_only_init(self, model_path: Path):
         logger.info(f"Loading model (vocab-only) from {model_path}...")
         self.tokenizer = mlx_lm.tokenizer_utils.load(model_path)
+        config_path = model_path / "config.json"
+        if config_path.exists():
+            model_type = json.loads(config_path.read_text()).get("model_type")
+            fix_qwen4_pre_tokenizer(tokenizer=self.tokenizer, model_type=model_type)
         self.detokenizer = self.tokenizer.detokenizer
         logger.info("Model (vocab-only) loaded successfully")
 
@@ -78,6 +83,7 @@ class ModelKit:
         fix_mistral_pre_tokenizer(
             tokenizer=self.tokenizer, model_path=model_path, model_type=self.model_type
         )
+        fix_qwen4_pre_tokenizer(tokenizer=self.tokenizer, model_type=self.model_type)
         self.detokenizer = self.tokenizer.detokenizer
         self.cache_wrapper = CacheWrapper(
             self.model,

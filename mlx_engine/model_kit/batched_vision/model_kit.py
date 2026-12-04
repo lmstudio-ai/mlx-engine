@@ -58,6 +58,7 @@ from mlx_engine.utils.prompt_progress_events import (
 )
 from mlx_engine.utils.prompt_progress_reporter import PromptProgressReporter
 from mlx_engine.utils.fix_mistral_pre_tokenizer import fix_mistral_pre_tokenizer
+from mlx_engine.utils.fix_qwen4_pre_tokenizer import fix_qwen4_pre_tokenizer
 from mlx_engine.utils.mlx_threading import (
     install_mlx_compile_cache_cleanup_for_thread,
 )
@@ -76,7 +77,6 @@ from mlx_engine.model_kit.patches.gemma4 import (
 
 logger = logging.getLogger(__name__)
 DEFAULT_MAX_SEQ_NUMS = 4
-QWEN4_MODEL_TYPES = {"qwen4", "qwen4_moe"}
 
 
 def _requires_global_no_chunked_prefill(
@@ -182,16 +182,10 @@ class BatchedVisionModelKit:
         self._vision_feature_memoizer = VisionFeatureMemoizer()
 
         self._init_tokenizer_only()
-        image_processor = None
-        # load_image_processor imports mlx-vlm's Qwen4 module, which patches
-        # AutoProcessor to its own Qwen4Processor and would replace the bundled
-        # Qwen4VLProcessor registered in register_models. mlx-vlm has no Qwen4
-        # ImageProcessor, so skipping the call loses nothing.
-        if self.model_type not in QWEN4_MODEL_TYPES:
-            image_processor = mlx_vlm.utils.load_image_processor(
-                self._model_path,
-                trust_remote_code=self._trust_remote_code,
-            )
+        image_processor = mlx_vlm.utils.load_image_processor(
+            self._model_path,
+            trust_remote_code=self._trust_remote_code,
+        )
         self.processor = mlx_vlm.utils.load_processor(
             self._model_path,
             True,
@@ -200,6 +194,11 @@ class BatchedVisionModelKit:
         )
         if image_processor is not None:
             self.processor.image_processor = image_processor
+        # Image prompts are re-tokenized by the processor's own tokenizer.
+        fix_qwen4_pre_tokenizer(
+            tokenizer=getattr(self.processor, "tokenizer", None),
+            model_type=self.model_type,
+        )
         self._ensure_channel_first_if_fast_processor()
 
     def _get_eos_token_ids(self) -> list[int] | None:
@@ -221,6 +220,7 @@ class BatchedVisionModelKit:
             model_path=self._model_path,
             model_type=self.model_type,
         )
+        fix_qwen4_pre_tokenizer(tokenizer=self.tokenizer, model_type=self.model_type)
         self.detokenizer = self.tokenizer.detokenizer
 
     def _new_detokenizer(self):
