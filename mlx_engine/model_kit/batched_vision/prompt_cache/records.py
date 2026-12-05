@@ -10,6 +10,7 @@ assembles loaded records back into a runtime prompt cache. The cache store owns
 the actual safetensor write/read/eviction work.
 """
 
+from functools import reduce
 from typing import Any
 
 import mlx.core as mx
@@ -21,7 +22,15 @@ from mlx_engine.model_kit.batched_vision.prompt_cache.types import (
     RECORD_KIND_STATE_CHECKPOINT,
     RecordKind,
 )
-from mlx_vlm.models.cache import KVCache, RotatingKVCache
+from mlx_vlm.models.cache import RotatingKVCache
+from mlx_vlm.models.qwen4_exp.language import _append_indexer_positions
+
+# Token axis of each array stored by a KV-delta record.
+_KV_DELTA_TOKEN_AXES = {
+    "KVCache": (2, 2),
+    # Keys, values, indexer keys, and 2-D text or 3-D MRoPE positions.
+    "QSAKVCache": (2, 2, 1, -1),
+}
 
 
 class PromptCacheRecordCoverageError(ValueError):
@@ -75,7 +84,7 @@ def make_prompt_cache_layout(
 def record_kind_for_prompt_cache(cache: Any) -> RecordKind:
     """Classify one live cache layer into its disk record kind."""
     cache_type = type(cache).__name__
-    if cache_type == "KVCache":
+    if cache_type in _KV_DELTA_TOKEN_AXES:
         # The record format stores canonical cache class names, so classify
         # with the same module-independent identifier.
         return RECORD_KIND_KV_DELTA
@@ -84,18 +93,34 @@ def record_kind_for_prompt_cache(cache: Any) -> RecordKind:
     return RECORD_KIND_STATE_CHECKPOINT
 
 
-def _slice_kv_cache(cache: Any, chunk_start: int, chunk_end: int) -> KVCache:
-    keys, values = cache.state
-    if keys.shape[2] != values.shape[2] or chunk_end > keys.shape[2]:
+def record_cache_state(cache: Any) -> Any:
+    """Return the cache state stored in a record."""
+    if type(cache).__name__ == "QSAKVCache":
+        # Drop the block-summary memo; QSA rebuilds it on the next forward.
+        return cache.state[:4]
+    return cache.state
+
+
+def _slice_token_axis(array: mx.array, axis: int, start: int, end: int) -> mx.array:
+    return array[(slice(None),) * (axis % array.ndim) + (slice(start, end),)]
+
+
+def _slice_kv_cache(cache: Any, chunk_start: int, chunk_end: int) -> Any:
+    state = record_cache_state(cache)
+    token_axes = _KV_DELTA_TOKEN_AXES[type(cache).__name__]
+    token_count = state[0].shape[2]
+    if chunk_end > token_count or any(
+        array.shape[axis] != token_count for array, axis in zip(state, token_axes)
+    ):
         raise PromptCacheRecordCoverageError(
             "kv cache snapshot covers "
-            f"[0, {keys.shape[2]}), not [{chunk_start}, {chunk_end})"
+            f"[0, {token_count}), not [{chunk_start}, {chunk_end})"
         )
 
-    chunk_cache = KVCache()
-    chunk_cache.state = (
-        mx.contiguous(keys[..., chunk_start:chunk_end, :]),
-        mx.contiguous(values[..., chunk_start:chunk_end, :]),
+    chunk_cache = type(cache)()
+    chunk_cache.state = tuple(
+        mx.contiguous(_slice_token_axis(array, axis, chunk_start, chunk_end))
+        for array, axis in zip(state, token_axes)
     )
     return chunk_cache
 
@@ -129,11 +154,21 @@ def _slice_rotating_kv_cache(
     return chunk_cache
 
 
-def _concat_kv_delta_caches(caches: list[Any]) -> KVCache:
-    keys = mx.concatenate([cache.state[0] for cache in caches], axis=2)
-    values = mx.concatenate([cache.state[1] for cache in caches], axis=2)
-    cache = KVCache()
-    cache.state = (mx.contiguous(keys), mx.contiguous(values))
+def _concat_token_axis(arrays: tuple[mx.array, ...], axis: int) -> mx.array:
+    if len({array.ndim for array in arrays}) > 1:
+        # Text-only QSA positions are 2-D; promote them like QSAKVCache.
+        return reduce(_append_indexer_positions, arrays)
+    return mx.concatenate(arrays, axis=axis)
+
+
+def _concat_kv_delta_caches(caches: list[Any]) -> Any:
+    token_axes = _KV_DELTA_TOKEN_AXES[type(caches[0]).__name__]
+    states = [record_cache_state(cache) for cache in caches]
+    cache = type(caches[0])()
+    cache.state = tuple(
+        mx.contiguous(_concat_token_axis(arrays, axis))
+        for arrays, axis in zip(zip(*states), token_axes)
+    )
     return cache
 
 

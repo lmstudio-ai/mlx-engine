@@ -9,6 +9,10 @@ from typing import Any
 import mlx.core as mx
 import mlx_vlm.models.cache as mlx_vlm_cache
 from mlx.utils import tree_unflatten
+from mlx_vlm.models.qwen4_exp.language import QSAKVCache
+
+# Model-specific caches that are not defined in mlx_vlm.models.cache.
+_MODEL_CACHE_CLASSES = {"QSAKVCache": QSAKVCache}
 
 
 @dataclass
@@ -226,7 +230,10 @@ def _load_record_from_file(file_obj) -> list[Any]:
         list(safetensor_metadata.items())
     )
     return [
-        getattr(mlx_vlm_cache, cache_class_name).from_state(state, meta_state)
+        (
+            _MODEL_CACHE_CLASSES.get(cache_class_name)
+            or getattr(mlx_vlm_cache, cache_class_name)
+        ).from_state(state, meta_state)
         for cache_class_name, state, meta_state in zip(
             cache_class_names, arrays, cache_meta_states
         )
