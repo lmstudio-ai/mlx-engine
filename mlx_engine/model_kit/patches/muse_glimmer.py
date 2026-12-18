@@ -14,14 +14,15 @@ import mlx_vlm.models.muse_glimmer.vision as muse_glimmer_vision
 
 
 @dataclass
-class VisionConfig(muse_glimmer_config.VisionConfig):
+class CompatibleVisionConfig(muse_glimmer_config.VisionConfig):
     use_ij_pos_encoding: bool = False
 
 
-class PatchEmbedder(muse_glimmer_vision.PatchEmbedder):
-    def __init__(self, config: VisionConfig):
+class CompatiblePatchEmbedder(muse_glimmer_vision.PatchEmbedder):
+    def __init__(self, config: CompatibleVisionConfig):
         super().__init__(config)
-        self.use_ij_pos_encoding = config.use_ij_pos_encoding
+        # ModelConfig's default vision_config is still the unpatched VisionConfig.
+        self.use_ij_pos_encoding = getattr(config, "use_ij_pos_encoding", False)
 
     def _position_embeddings(self, grid):
         if self.use_ij_pos_encoding:
@@ -34,5 +35,5 @@ def apply_patches():
     """
     Apply Muse Glimmer 1.5 patches by replacing classes in the mlx_vlm module.
     """
-    muse_glimmer_config.VisionConfig = VisionConfig
-    muse_glimmer_vision.PatchEmbedder = PatchEmbedder
+    muse_glimmer_config.VisionConfig = CompatibleVisionConfig
+    muse_glimmer_vision.PatchEmbedder = CompatiblePatchEmbedder
