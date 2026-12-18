@@ -1,11 +1,4 @@
-"""
-Muse Glimmer 1.5 image position patches using derive and override pattern.
-
-Muse Glimmer 1.0 samples its learned position-embedding grid with height and width swapped,
-and mlx-vlm always applies that swap. Muse Glimmer 1.5 sets `vision_config.use_ij_pos_encoding`
-to sample in row-major order instead, which mlx-vlm ignores, so non-square images get the wrong
-position embeddings. Matches the image path of https://github.com/ggml-org/llama.cpp/pull/35153.
-"""
+"""Undo mlx-vlm's legacy height/width swap for Muse Glimmer 1.5 image positions."""
 
 from dataclasses import dataclass
 
