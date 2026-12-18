@@ -1,7 +1,7 @@
 import mlx.core as mx
 import pytest
-from mlx_vlm.models.muse_glimmer import config as muse_glimmer_config
-from mlx_vlm.models.muse_glimmer import vision as muse_glimmer_vision
+from mlx_vlm.models import muse_glimmer
+from mlx_vlm.utils import update_module_configs
 
 import mlx_engine.model_kit  # noqa: F401
 
@@ -15,19 +15,19 @@ import mlx_engine.model_kit  # noqa: F401
     ids=["legacy", "ij"],
 )
 def test_position_embeddings_on_rectangular_grid(position_config, expected):
-    config = muse_glimmer_config.ModelConfig.from_dict(
-        {
-            "vision_config": {
-                "pos_emb_height": 4,
-                "pos_emb_width": 4,
-                "hidden_size": 1,
-                "num_attention_heads": 1,
-                "num_hidden_layers": 0,
-                **position_config,
-            }
+    config_dict = {
+        "vision_config": {
+            "pos_emb_height": 4,
+            "pos_emb_width": 4,
+            "hidden_size": 1,
+            "num_attention_heads": 1,
+            "num_hidden_layers": 0,
+            **position_config,
         }
-    )
-    embedder = muse_glimmer_vision.VisionModel(config.vision_config).patch_embedder
+    }
+    config = muse_glimmer.ModelConfig.from_dict(config_dict)
+    config = update_module_configs(config, muse_glimmer, config_dict, ["vision"])
+    embedder = muse_glimmer.VisionModel(config.vision_config).patch_embedder
     embedder.position_embedding_table.weight = mx.arange(16, dtype=mx.float32)[:, None]
 
     positions = embedder._position_embeddings([(1, 2, 4)])
