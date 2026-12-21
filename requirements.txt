@@ -31,7 +31,7 @@ mdurl==0.1.2
 mlx==0.32.5
 mlx-lm @ git+https://github.com/ml-explore/mlx-lm.git@87b7b583a697537aa68f47130b40884700b5f55f
 mlx-metal==0.32.5
-mlx-vlm @ git+https://github.com/Neywa-Labs/mlx-vlm.git@d3effe6db7dbb16747529738b985709da36b864f
+mlx-vlm @ git+https://github.com/Neywa-Labs/mlx-vlm.git@aaa362c09f285bf832a013a4991c9e93d0587f09
 nest-asyncio==1.6.0
 opentelemetry-api==1.45.3
 outlines @ git+https://github.com/dottxt-ai/outlines.git@222ca17254ca0a4de1961e16872efe917b8e3498
