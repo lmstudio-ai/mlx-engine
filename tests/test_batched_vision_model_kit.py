@@ -504,7 +504,7 @@ def test_gemma3_text_only_cache_reuses_shortened_placeholder_run(monkeypatch):
 @pytest.mark.heavy
 def test_gemma3_prefill_matches_one_shot_when_step_would_split_image():
     model, processor = mlx_vlm.load(
-        get_real_model_path("mlx-community/gemma-3-4b-it-qat-4bit")
+        get_real_model_path("mlx-community/gemma-3-4b-it-4bit")
     )
     image_token_id = model.config.image_token_index
     image = Path(__file__).resolve().parents[1] / "demo-data" / "toucan.jpeg"
