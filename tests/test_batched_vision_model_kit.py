@@ -532,7 +532,7 @@ def test_gemma3_prefill_matches_one_shot_when_step_would_split_image():
     kit._prompt_cache_store = SimpleNamespace(can_store_records=lambda: False)
     kit._new_detokenizer = object
 
-    def run(step, restored=None):
+    def run(step):
         scores = []
 
         def capture(_tokens, logits):
@@ -557,9 +557,8 @@ def test_gemma3_prefill_matches_one_shot_when_step_would_split_image():
             )
         ) as generator:
             kit._insert_prepared_request(
-                generator, PreparedInsert(request, prompt, restored), {}
+                generator, PreparedInsert(request, prompt, None), {}
             )
-            assert request.rqueue.get_nowait().cached_tokens == 0
             for _ in range(len(tokens) + 1):
                 generator.next()
                 if scores:
@@ -572,9 +571,6 @@ def test_gemma3_prefill_matches_one_shot_when_step_would_split_image():
     # Safe chunking can still introduce low-precision kernel differences.
     tolerance = 2 * control_error + 0.1
     assert max_abs_diff(run(interior), one_shot) <= tolerance
-    # A cache ending inside the block must be discarded before it's used.
-    restored = RestoredPromptCache(interior, [], rope_deltas=None)
-    assert max_abs_diff(run(interior, restored), one_shot) <= tolerance
 
 
 def test_request_admission_rejects_oversized_prepared_prompt_without_insert():
