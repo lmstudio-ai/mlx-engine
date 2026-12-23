@@ -159,6 +159,7 @@ class _FakeModel:
                 ),
                 "n_to_process": kwargs.get("n_to_process"),
                 "logits_to_keep": kwargs.get("logits_to_keep"),
+                "has_image_tokens": kwargs.get("has_image_tokens"),
                 "position_ids": (
                     None
                     if kwargs.get("position_ids") is None
@@ -1226,6 +1227,9 @@ def test_batch_generator_keeps_bidirectional_image_blocks_whole(
         generator.close()
 
     assert [len(call["input_ids"][0]) for call in model.calls] == [256, 512, 232]
+    if model_type == "gemma3":
+        image_flags = [call["has_image_tokens"] for call in model.calls]
+        assert image_flags == [False, True, False]
 
 
 def test_batch_generator_chunks_non_bidir_gemma4_normally(monkeypatch):

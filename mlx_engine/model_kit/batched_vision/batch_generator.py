@@ -1061,11 +1061,7 @@ class _PromptPrefill:
             for image_start, image_end in self._image_prefill_runs
         )
         if self._gemma4_image_prefill_runs is None:
-            return {
-                **prompt_kwargs,
-                "has_image_tokens": prompt_kwargs.get("has_image_tokens", False)
-                and has_image,
-            }
+            return {**prompt_kwargs, "has_image_tokens": has_image}
         if has_image:
             return prepare_gemma4_cached_suffix_prompt_kwargs(prompt_kwargs, key_len)
 
