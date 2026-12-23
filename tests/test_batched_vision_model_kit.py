@@ -1,17 +1,25 @@
+from contextlib import closing
 from queue import Queue
 from types import SimpleNamespace
 
+import mlx.core as mx
 import pytest
+from mlx_vlm.models.base import InputEmbeddingsFeatures
+from mlx_vlm.models.gemma3.config import TextConfig
+from mlx_vlm.models.gemma3.language import LanguageModel
 
+import mlx_engine.model_kit.batched_vision.model_kit as model_kit_module
 from mlx_engine.model_kit.batched_vision.model_kit import (
     BatchedVisionModelKit,
     _requires_global_no_chunked_prefill,
     _restore_splits_gemma4_image_span,
 )
-import mlx_engine.model_kit.batched_vision.model_kit as model_kit_module
 from mlx_engine.model_kit.batched_vision.prefill_plan import (
     PrefillPlan,
     PrefillSegment,
+)
+from mlx_engine.model_kit.batched_vision.prompt_cache.coordinator import (
+    RestoredPromptCache,
 )
 from mlx_engine.model_kit.batched_vision.prompt_cache.types import (
     PromptImageSpan,
@@ -408,6 +416,77 @@ def test_request_admission_builds_and_passes_prefill_plan_once(monkeypatch):
     assert inserted["inputs_embeds"] == "embeddings"
     assert inserted["prefill_plan"] is plan
     assert active[7].request_id == "request"
+
+
+def test_gemma3_text_only_cache_reuses_shortened_placeholder_run():
+    image_token_id = 8
+    mx.random.seed(0)
+    language_model = LanguageModel(
+        TextConfig(
+            model_type="gemma3_text",
+            hidden_size=16,
+            num_hidden_layers=2,
+            intermediate_size=32,
+            num_attention_heads=2,
+            num_key_value_heads=1,
+            head_dim=8,
+            vocab_size=16,
+            sliding_window_pattern=1,
+        ),
+        image_token_index=image_token_id,
+    )
+    kit = object.__new__(BatchedVisionModelKit)
+    kit._shutdown = SimpleNamespace(is_set=lambda: True)
+    kit.model = SimpleNamespace(
+        language_model=language_model,
+        get_input_embeddings=lambda ids: InputEmbeddingsFeatures(
+            inputs_embeds=language_model.model.embed_tokens(ids)
+        ),
+    )
+    kit.model_type = "gemma3"
+    kit._uses_gemma4_bidirectional_visual_attention = False
+    kit._context_fit_result = None
+    kit._vision_feature_memoizer = None
+    kit._prompt_cache_store = SimpleNamespace(can_store_records=lambda: False)
+    kit._new_detokenizer = object
+
+    def run(tokens, restored=None):
+        scores = []
+
+        def sample(logprobs):
+            scores.append(logprobs)
+            return mx.argmax(logprobs, axis=-1)
+
+        request = GenerationRequest(Queue(), tokens, "request", None, sample, [], 0, 1)
+        prompt = PreparedPrompt(tokens, raw_inputs=None, image_spans=[])
+        with closing(
+            model_kit_module.LocalVlmBatchGenerator(
+                language_model, stop_criteria=lambda _: False, prefill_step_size=4
+            )
+        ) as generator:
+            kit._insert_prepared_request(
+                generator, PreparedInsert(request, prompt, restored), {}
+            )
+            if restored is not None:
+                assert (
+                    request.rqueue.get_nowait().cached_tokens
+                    == restored.cached_prefix_len
+                )
+            for _ in range(len(tokens) + 1):
+                _, responses = generator.next()
+                if responses:
+                    return scores[0], responses[0].prompt_cache
+        pytest.fail("Generation did not complete")
+
+    prefix = [1, 2, image_token_id, image_token_id]
+    _, cache = run(prefix + [image_token_id, image_token_id, 3])
+    for layer in cache:
+        layer.trim(layer.offset - len(prefix))
+    restored = RestoredPromptCache(len(prefix), cache, rope_deltas=None)
+    cold, _ = run(prefix + [4])
+    warm, _ = run(prefix + [4], restored)
+
+    assert mx.allclose(warm, cold, atol=1e-5, rtol=1e-5).item()
 
 
 def test_request_admission_rejects_oversized_prepared_prompt_without_insert():

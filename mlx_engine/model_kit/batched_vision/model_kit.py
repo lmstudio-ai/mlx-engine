@@ -490,28 +490,15 @@ class BatchedVisionModelKit:
             request.rqueue.put(error)
             return
 
-        if restored is not None:
-            boundary = restored.cached_prefix_len
-            language_model = getattr(self.model, "language_model", self.model)
-            image_token_id = getattr(
-                language_model, "bidirectional_image_token_id", None
-            )
-            splits_image_token_run = (
-                isinstance(image_token_id, int)
-                and 0 < boundary < prompt_token_count
-                and full_prompt_input_ids[boundary - 1]
-                == full_prompt_input_ids[boundary]
-                == image_token_id
-            )
-            if splits_image_token_run or _restore_splits_gemma4_image_span(
-                model_type=self.model_type,
-                cached_prefix_len=boundary,
-                image_spans=prepared_prompt.image_spans,
-                uses_bidirectional_visual_attention=(
-                    self._uses_gemma4_bidirectional_visual_attention
-                ),
-            ):
-                restored = None
+        if restored is not None and _restore_splits_gemma4_image_span(
+            model_type=self.model_type,
+            cached_prefix_len=restored.cached_prefix_len,
+            image_spans=prepared_prompt.image_spans,
+            uses_bidirectional_visual_attention=(
+                self._uses_gemma4_bidirectional_visual_attention
+            ),
+        ):
+            restored = None
 
         prompt_input_ids = full_prompt_input_ids
         prompt_kwargs = None
@@ -541,6 +528,9 @@ class BatchedVisionModelKit:
                 self._vision_feature_memoizer,
             )
             inputs_embeds = prompt_kwargs.pop("inputs_embeds")
+
+        if self.model_type == "gemma3" and prepared_prompt.raw_inputs is None:
+            prompt_kwargs["has_image_tokens"] = False
 
         if _requires_global_no_chunked_prefill(
             self.model,

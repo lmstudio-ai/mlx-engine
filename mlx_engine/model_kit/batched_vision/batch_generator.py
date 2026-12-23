@@ -769,7 +769,11 @@ class _PromptPrefill:
         )
         self._image_prefill_runs = self._gemma4_image_prefill_runs
         image_token_id = getattr(model, "bidirectional_image_token_id", None)
-        if self._image_prefill_runs is None and isinstance(image_token_id, int):
+        if (
+            self._image_prefill_runs is None
+            and isinstance(image_token_id, int)
+            and prompt_kwargs.get("has_image_tokens", True)
+        ):
             self._image_prefill_runs = image_token_runs(input_ids, image_token_id)
         # Restored exact hot caches may carry an existing row. Trimmed/disk
         # restores pass None and let prompt prep recompute it.
