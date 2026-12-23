@@ -490,15 +490,28 @@ class BatchedVisionModelKit:
             request.rqueue.put(error)
             return
 
-        if restored is not None and _restore_splits_gemma4_image_span(
-            model_type=self.model_type,
-            cached_prefix_len=restored.cached_prefix_len,
-            image_spans=prepared_prompt.image_spans,
-            uses_bidirectional_visual_attention=(
-                self._uses_gemma4_bidirectional_visual_attention
-            ),
-        ):
-            restored = None
+        is_gemma3 = self.model_type == "gemma3"
+        gemma3_has_image = is_gemma3 and prepared_prompt.raw_inputs is not None
+        if restored is not None:
+            prefix_len = restored.cached_prefix_len
+            if gemma3_has_image:
+                image_token_id = self.model.language_model.bidirectional_image_token_id
+                if (
+                    0 < prefix_len < prompt_token_count
+                    and full_prompt_input_ids[prefix_len - 1]
+                    == full_prompt_input_ids[prefix_len]
+                    == image_token_id
+                ):
+                    restored = None
+            elif _restore_splits_gemma4_image_span(
+                model_type=self.model_type,
+                cached_prefix_len=prefix_len,
+                image_spans=prepared_prompt.image_spans,
+                uses_bidirectional_visual_attention=(
+                    self._uses_gemma4_bidirectional_visual_attention
+                ),
+            ):
+                restored = None
 
         prompt_input_ids = full_prompt_input_ids
         prompt_kwargs = None
@@ -529,8 +542,8 @@ class BatchedVisionModelKit:
             )
             inputs_embeds = prompt_kwargs.pop("inputs_embeds")
 
-        if self.model_type == "gemma3" and prepared_prompt.raw_inputs is None:
-            prompt_kwargs["has_image_tokens"] = False
+        if is_gemma3:
+            prompt_kwargs["has_image_tokens"] = gemma3_has_image
 
         if _requires_global_no_chunked_prefill(
             self.model,

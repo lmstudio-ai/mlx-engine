@@ -1,10 +1,14 @@
 from contextlib import closing
+from pathlib import Path
 from queue import Queue
 from types import SimpleNamespace
 
 import mlx.core as mx
+import mlx_vlm
 import pytest
+from PIL import Image
 from mlx_vlm.models.base import InputEmbeddingsFeatures
+from mlx_vlm.models.gemma3 import language as gemma3_language
 from mlx_vlm.models.gemma3.config import TextConfig
 from mlx_vlm.models.gemma3.language import LanguageModel
 
@@ -30,6 +34,7 @@ from mlx_engine.model_kit.batched_vision.request_lifecycle import (
     PreparedInsert,
 )
 from mlx_engine.utils.prompt_progress_events import PromptProgressBeginEvent
+from tests.patched_model_test_utils import get_real_model_path, max_abs_diff
 
 
 def test_global_no_chunked_prefill_exempts_gemma4_visual_policy():
@@ -418,7 +423,14 @@ def test_request_admission_builds_and_passes_prefill_plan_once(monkeypatch):
     assert active[7].request_id == "request"
 
 
-def test_gemma3_text_only_cache_reuses_shortened_placeholder_run():
+def test_gemma3_text_only_cache_reuses_shortened_placeholder_run(monkeypatch):
+    create_mask = gemma3_language.create_attention_mask
+
+    def causal_mask(*args, **kwargs):
+        assert not kwargs["return_array"]
+        return create_mask(*args, **kwargs)
+
+    monkeypatch.setattr(gemma3_language, "create_attention_mask", causal_mask)
     image_token_id = 8
     mx.random.seed(0)
     language_model = LanguageModel(
@@ -487,6 +499,82 @@ def test_gemma3_text_only_cache_reuses_shortened_placeholder_run():
     warm, _ = run(prefix + [4], restored)
 
     assert mx.allclose(warm, cold, atol=1e-5, rtol=1e-5).item()
+
+
+@pytest.mark.heavy
+def test_gemma3_prefill_matches_one_shot_when_step_would_split_image():
+    model, processor = mlx_vlm.load(
+        get_real_model_path("mlx-community/gemma-3-4b-it-qat-4bit")
+    )
+    image_token_id = model.config.image_token_index
+    image = Path(__file__).resolve().parents[1] / "demo-data" / "toucan.jpeg"
+    with Image.open(image) as source:
+        raw = mlx_vlm.prepare_inputs(
+            processor=processor,
+            images=[source.convert("RGB")],
+            prompts="<start_of_image>\nDescribe this image briefly.",
+            image_token_index=image_token_id,
+        )
+    tokens = raw["input_ids"][0].tolist()
+    start = tokens.index(image_token_id)
+    end = len(tokens) - tokens[::-1].index(image_token_id)
+    interior = (start + end) // 2
+    assert start < interior < end < len(tokens) - 1
+    prompt = PreparedPrompt(tokens, raw, [PromptImageSpan(start, end, "image")])
+
+    kit = object.__new__(BatchedVisionModelKit)
+    kit._shutdown = SimpleNamespace(is_set=lambda: True)
+    kit.model = model
+    kit.model_type = "gemma3"
+    kit._uses_gemma4_bidirectional_visual_attention = False
+    kit._context_fit_result = None
+    kit._vision_feature_memoizer = None
+    kit._prompt_cache_store = SimpleNamespace(can_store_records=lambda: False)
+    kit._new_detokenizer = object
+
+    def run(step, restored=None):
+        scores = []
+
+        def capture(_tokens, logits):
+            scores.append(logits.astype(mx.float32))
+            return logits
+
+        request = GenerationRequest(
+            Queue(),
+            tokens,
+            "request",
+            None,
+            lambda x: mx.argmax(x, axis=-1),
+            [capture],
+            0,
+            1,
+        )
+        with closing(
+            model_kit_module.LocalVlmBatchGenerator(
+                model.language_model,
+                stop_criteria=lambda _: False,
+                prefill_step_size=step,
+            )
+        ) as generator:
+            kit._insert_prepared_request(
+                generator, PreparedInsert(request, prompt, restored), {}
+            )
+            assert request.rqueue.get_nowait().cached_tokens == 0
+            for _ in range(len(tokens) + 1):
+                generator.next()
+                if scores:
+                    mx.eval(scores[0])
+                    return scores[0]
+        pytest.fail("Generation did not complete")
+
+    one_shot = run(None)
+    control_error = max_abs_diff(run(end), one_shot)
+    # Safe chunking can still introduce low-precision kernel differences.
+    tolerance = 2 * control_error + 0.1
+    assert max_abs_diff(run(interior), one_shot) <= tolerance
+    # A cache ending inside the block must be discarded before it's used.
+    restored = RestoredPromptCache(interior, [], rope_deltas=None)
+    assert max_abs_diff(run(interior, restored), one_shot) <= tolerance
 
 
 def test_request_admission_rejects_oversized_prepared_prompt_without_insert():
