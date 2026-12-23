@@ -22,6 +22,7 @@ from mlx_engine.model_kit.batched_vision.prompt_cache.types import (
 from mlx_engine.model_kit.batched_vision.prefill_plan import PrefillPlan
 from mlx_engine.model_kit.batched_vision.prompt_inputs import (
     drop_prompt_kwargs_prefix,
+    image_token_runs,
     slice_prompt_kwargs,
 )
 from mlx_engine.model_kit.patches.gemma4 import (
@@ -766,6 +767,10 @@ class _PromptPrefill:
             model,
             prompt_kwargs,
         )
+        self._image_prefill_runs = self._gemma4_image_prefill_runs
+        image_token_id = getattr(model, "bidirectional_image_token_id", None)
+        if self._image_prefill_runs is None and isinstance(image_token_id, int):
+            self._image_prefill_runs = image_token_runs(input_ids, image_token_id)
         # Restored exact hot caches may carry an existing row. Trimmed/disk
         # restores pass None and let prompt prep recompute it.
         self._rope_deltas = _normalize_rope_deltas(rope_deltas)
@@ -841,8 +846,8 @@ class _PromptPrefill:
         saving_prompt_cache = self._prefix_cache_save_state.callback is not None
         # Cache-producing prefill calls normally end on the active segment's grid
         # because opaque ArraysCache/SSM state is restorable only at an exact
-        # model-call endpoint. Gemma 4 has only KV/rotating-KV caches, so its
-        # image-aware adjustment may use a non-aligned endpoint instead.
+        # model-call endpoint. Gemma 3/4 use KV caches, so the image-aware
+        # adjustment may use a non-aligned endpoint instead.
         processed_remainder = (self._processed_prefix_len - segment_start) % step_size
         if saving_prompt_cache and processed_remainder and next_chunk_size > 0:
             # After a partial restore, land on the next active segment boundary.
@@ -870,28 +875,25 @@ class _PromptPrefill:
             if target_prefix_len > self._processed_prefix_len:
                 next_step = target_prefix_len - self._processed_prefix_len
 
-        # Segment ends change the preferred step; they are not valid split points
-        # inside Gemma 4's bidirectional image attention. The current image
-        # processor caps a run at 280 soft tokens, so even the worst 1,024 -> 512
-        # crossing is bounded at 535 tokens (255 before the image plus 280).
-        return self._step_without_splitting_gemma4_image_run(
+        # Segment ends change the preferred step but cannot split an image block.
+        return self._step_without_splitting_image_run(
             next_step,
             maximum_step=step_size,
         )
 
-    def _step_without_splitting_gemma4_image_run(
+    def _step_without_splitting_image_run(
         self,
         proposed_step: int,
         *,
         maximum_step: int,
     ) -> int:
-        if proposed_step == 0 or self._gemma4_image_prefill_runs is None:
+        if proposed_step == 0 or not self._image_prefill_runs:
             return proposed_step
 
         suffix_start = len(self._all_tokens)
         processed_prompt_len = self._processed_prefix_len - suffix_start
         proposed_boundary = processed_prompt_len + proposed_step
-        for image_start, image_end in self._gemma4_image_prefill_runs:
+        for image_start, image_end in self._image_prefill_runs:
             if image_start < proposed_boundary < image_end:
                 absolute_image_start = suffix_start + image_start
                 aligned_start = (
@@ -899,7 +901,7 @@ class _PromptPrefill:
                 ) * DEFAULT_PREFIX_CHUNK_SIZE - suffix_start
                 while aligned_start > processed_prompt_len and any(
                     start < aligned_start < end
-                    for start, end in self._gemma4_image_prefill_runs
+                    for start, end in self._image_prefill_runs
                 ):
                     aligned_start -= DEFAULT_PREFIX_CHUNK_SIZE
 

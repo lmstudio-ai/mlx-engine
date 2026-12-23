@@ -1178,31 +1178,41 @@ def test_batch_generator_pads_gemma4_token_types_for_final_prefill(monkeypatch):
     assert model.calls[0]["mm_token_type_ids"] == [[0, 0, 0, 0, 0, 0, 1, 1]]
 
 
-def test_batch_generator_chunks_bidir_gemma4_around_images(monkeypatch):
-    """Non-unified Gemma 4 models use image-boundary-aware chunking."""
+@pytest.mark.parametrize("model_type", ["gemma3", "gemma4"])
+def test_batch_generator_keeps_bidirectional_image_blocks_whole(
+    monkeypatch, model_type
+):
     monkeypatch.setattr(batcher, "wired_limit", lambda _model: contextlib.nullcontext())
     monkeypatch.setattr(
         batcher,
         "make_prompt_cache",
         lambda _model: [_FakeBatchCache()],
     )
-    model = _gemma4_model()
+    prompt = list(range(1_000))
+    if model_type == "gemma3":
+        model = _FakeModel()
+        model.model_type = model_type
+        model.bidirectional_image_token_id = 1_000
+        prompt[400:600] = [model.bidirectional_image_token_id] * 200
+        prompt_kwargs = {}
+    else:
+        model = _gemma4_model()
+        mm_token_type_ids = mx.zeros((1, len(prompt)), dtype=mx.int32)
+        mm_token_type_ids[:, 400:600] = 1
+        prompt_kwargs = {"mm_token_type_ids": mm_token_type_ids}
+
     generator = BatchGenerator(
         model=model,
         stop_criteria=lambda _token: False,
         prefill_step_size=512,
     )
-    prompt = list(range(1_000))
-    mm_token_type_ids = mx.zeros((1, len(prompt)), dtype=mx.int32)
-    mm_token_type_ids[:, 400:600] = 1
-
     try:
         generator.insert(
             prompt,
             inputs_embeds=mx.zeros((1, len(prompt), 2), dtype=mx.float32),
             sampler=_argmax_sampler,
             logits_processors=[],
-            prompt_kwargs={"mm_token_type_ids": mm_token_type_ids},
+            prompt_kwargs=prompt_kwargs,
             prefix_cache_chunks=[],
             all_tokens=[],
             next_prefix_cache_chunk_idx=0,
