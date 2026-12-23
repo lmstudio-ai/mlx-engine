@@ -420,6 +420,21 @@ def _get_image_spans(
         # cache correct by making the whole prompt image-dependent.
         return [PromptImageSpan(0, len(prompt_input_ids), "|".join(image_hashes))]
 
+    token_spans = image_token_runs(prompt_input_ids, image_token_index)
+    if len(token_spans) != len(image_hashes):
+        # Mismatched processor output is rare, but wrong image reuse is worse
+        # than missing a cache hit.
+        return [PromptImageSpan(0, len(prompt_input_ids), "|".join(image_hashes))]
+
+    return [
+        PromptImageSpan(start, end, image_hash)
+        for (start, end), image_hash in zip(token_spans, image_hashes)
+    ]
+
+
+def image_token_runs(
+    prompt_input_ids: list[int], image_token_index: int
+) -> list[tuple[int, int]]:
     token_spans = []
     span_start = None
     for i, token_id in enumerate(prompt_input_ids):
@@ -431,13 +446,4 @@ def _get_image_spans(
             span_start = None
     if span_start is not None:
         token_spans.append((span_start, len(prompt_input_ids)))
-
-    if len(token_spans) != len(image_hashes):
-        # Mismatched processor output is rare, but wrong image reuse is worse
-        # than missing a cache hit.
-        return [PromptImageSpan(0, len(prompt_input_ids), "|".join(image_hashes))]
-
-    return [
-        PromptImageSpan(start, end, image_hash)
-        for (start, end), image_hash in zip(token_spans, image_hashes)
-    ]
+    return token_spans
