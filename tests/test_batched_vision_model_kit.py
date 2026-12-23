@@ -502,7 +502,7 @@ def test_gemma3_text_only_cache_reuses_shortened_placeholder_run(monkeypatch):
 
 
 @pytest.mark.heavy
-def test_gemma3_prefill_matches_one_shot_when_step_would_split_image():
+def test_gemma3_prefill_matches_one_shot_when_step_would_split_image(monkeypatch):
     model, processor = mlx_vlm.load(
         get_real_model_path("mlx-community/gemma-3-4b-it-4bit")
     )
@@ -570,7 +570,19 @@ def test_gemma3_prefill_matches_one_shot_when_step_would_split_image():
     control_error = max_abs_diff(run(end), one_shot)
     # Safe chunking can still introduce low-precision kernel differences.
     tolerance = 2 * control_error + 0.1
+    global_masks = []
+    create_mask = gemma3_language.create_attention_mask
+
+    def record_mask(*args, **kwargs):
+        mask = create_mask(*args, **kwargs)
+        if kwargs["window_size"] is None:
+            global_masks.append(isinstance(mask, mx.array))
+        return mask
+
+    monkeypatch.setattr(gemma3_language, "create_attention_mask", record_mask)
     assert max_abs_diff(run(interior), one_shot) <= tolerance
+    # Only the image chunk needs a dense global mask.
+    assert global_masks == [False, True, False]
 
 
 def test_request_admission_rejects_oversized_prepared_prompt_without_insert():

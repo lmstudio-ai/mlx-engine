@@ -799,7 +799,7 @@ class _PromptPrefill:
 
     def prompt_step(self) -> int:
         n = self._next_prompt_step_size()
-        prompt_kwargs = _with_logits_to_keep(self._prompt_kwargs_for_next(n))
+        prompt_kwargs = _with_logits_to_keep(self._prompt_kwargs_for_chunk(n))
         # Prompt kwargs with explicit MRoPE state belong to an image prompt; otherwise
         # this text-only chunk must not inherit state from the active decode batch.
         _clear_qwen3_5_text_rope_state(self.model, prompt_kwargs)
@@ -930,18 +930,13 @@ class _PromptPrefill:
 
         return proposed_step
 
-    def _prompt_kwargs_for_next(self, n: int) -> dict:
+    def _prompt_kwargs_for_chunk(self, n: int) -> dict:
         # Slice locally instead of relying on model-specific n_to_process hacks.
+        key_len = self._processed_prefix_len + n
         prompt_kwargs = slice_prompt_kwargs(
-            self._prompt_kwargs,
-            0,
-            n,
-            mask_key_end=self._processed_prefix_len + n,
+            self._prompt_kwargs, 0, n, mask_key_end=key_len
         )
-        return self._prepare_gemma4_prompt_kwargs(
-            prompt_kwargs,
-            self._processed_prefix_len + n,
-        )
+        return self._prepare_image_prompt_kwargs(prompt_kwargs, key_len)
 
     def _drop_processed_prompt_kwargs(self, n: int) -> None:
         self._prompt_kwargs = drop_prompt_kwargs_prefix(self._prompt_kwargs, n)
@@ -978,7 +973,9 @@ class _PromptPrefill:
 
     def generate(self, stop_criteria) -> tuple[GenerationBatch, list[Response]]:
         # This final prompt pass runs after active batched decode in the same tick.
-        prompt_kwargs = _with_logits_to_keep(self._prompt_kwargs_for_final())
+        prompt_kwargs = _with_logits_to_keep(
+            self._prompt_kwargs_for_chunk(self._inputs_embeds.shape[1])
+        )
         _clear_qwen3_5_text_rope_state(self.model, prompt_kwargs)
         try:
             output = self.model(
@@ -1047,36 +1044,28 @@ class _PromptPrefill:
         self.prompt_cache = []
         return gen_batch, prompt_responses
 
-    def _prompt_kwargs_for_final(self) -> dict:
-        prompt_kwargs = slice_prompt_kwargs(
-            self._prompt_kwargs,
-            0,
-            self._inputs_embeds.shape[1],
-            mask_key_end=self._processed_prefix_len + self._inputs_embeds.shape[1],
-        )
-        return self._prepare_gemma4_prompt_kwargs(
-            prompt_kwargs,
-            self._processed_prefix_len + self._inputs_embeds.shape[1],
-        )
-
-    def _prepare_gemma4_prompt_kwargs(
+    def _prepare_image_prompt_kwargs(
         self,
         prompt_kwargs: dict,
         key_len: int,
     ) -> dict:
-        if self._gemma4_image_prefill_runs is None:
+        if self._image_prefill_runs is None:
             return prompt_kwargs
 
-        # These exact token-type runs are independent of the cache's potentially
-        # coarse image spans. Keep token types only for image queries so the mask
-        # patch need not scan an MLX array on every model call.
+        # The exact runs are suffix-relative and independent of cache image spans.
         suffix_start = len(self._all_tokens)
         query_start = self._processed_prefix_len - suffix_start
         query_end = key_len - suffix_start
         has_image = any(
             image_start < query_end and query_start < image_end
-            for image_start, image_end in self._gemma4_image_prefill_runs
+            for image_start, image_end in self._image_prefill_runs
         )
+        if self._gemma4_image_prefill_runs is None:
+            return {
+                **prompt_kwargs,
+                "has_image_tokens": prompt_kwargs.get("has_image_tokens", False)
+                and has_image,
+            }
         if has_image:
             return prepare_gemma4_cached_suffix_prompt_kwargs(prompt_kwargs, key_len)
 
